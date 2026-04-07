@@ -1,0 +1,33 @@
+# Build
+build/
+cmake-build-*/
+out/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+compile_commands.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# PCAP captures (can be large)
+*.pcap
+captures/
+
+# Docker
+.docker/
+
+# Dependencies (if vendored)
+_deps/
+third_party/build/
+
+# Cursor
+.cursor/
+
+# Docs (personal planning, not part of source)
+docs/
