@@ -26,8 +26,5 @@ captures/
 _deps/
 third_party/build/
 
-# Cursor
-.cursor/
-
-# Docs (personal planning, not part of source)
-docs/
+# Cursor (project rules are committed; local state is not)
+.cursor/projects/

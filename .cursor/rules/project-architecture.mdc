@@ -1,0 +1,44 @@
+---
+description: Pravaha project architecture - userspace TCP/IP stack with QUIC-lite transport
+alwaysApply: true
+---
+
+# Pravaha (प्रवाह) — Architecture Context
+
+Pravaha is a modular userspace TCP/IP networking stack in C++20/23 with a QUIC-lite transport layer featuring pluggable congestion control (Reno, CUBIC, BBRv3).
+
+## Stack Layers (bottom-up)
+
+1. **TAP Device** (`device/`) — Linux TAP via Docker container on macOS
+2. **Ethernet** (`link/`) — Ethernet II frame parsing/construction
+3. **ARP** (`net/arp`) — Address resolution (IPv4), NDP for IPv6 later
+4. **IPv4** (`net/ipv4`) — IP packet handling, fragmentation
+5. **ICMP** (`net/icmp`) — Echo request/reply (ping)
+6. **UDP** (`transport/udp`) — Connectionless datagrams, foundation for QUIC
+7. **TCP** (`transport/tcp`) — Full state machine with Reno CC
+8. **QUIC-Lite** (`transport/quic/`) — Stream multiplexing, 1-RTT handshake, pluggable CC
+9. **Congestion Control** (`cc/`) — Pluggable interface: Reno, CUBIC, BBRv3
+10. **Socket API** (`socket/`) — Coroutine-based (`co_await socket.recv()`)
+11. **Apps** (`apps/`) — Echo server, chat, HTTP/1.1, benchmark harness
+
+## Key Design Principles
+
+- Zero-copy buffers using `std::span<uint8_t>` throughout
+- `std::expected<T, Error>` for all error handling (no exceptions)
+- C++20 concepts for protocol traits (`Parseable`, `Serializable`, `Checksummable`)
+- kqueue event loop (macOS) / epoll (Linux in Docker)
+- PCAP logging from day one (Wireshark-compatible)
+- Congestion control is a pluggable interface from the TCP phase onward
+
+## Directory Layout
+
+- `include/pravaha/` — Public headers, mirrored by `src/` implementations
+- `apps/` — Demo applications and benchmark harness
+- `tests/` — Unit and integration tests
+- `scripts/` — TAP setup, benchmark automation
+- `docs/` — Design docs, benchmark results
+
+## Build System
+
+CMake with C++23 target. Compiler: Apple Clang 17+ or GCC 14+.
+Test framework: Google Test. Docker for TAP device testing.

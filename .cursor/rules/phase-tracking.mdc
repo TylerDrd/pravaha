@@ -1,0 +1,30 @@
+---
+description: Current development phase and progress tracking for Pravaha
+alwaysApply: true
+---
+
+# Pravaha — Phase Tracking
+
+## Current Phase: 1 — Foundation & Ethernet
+
+**Status**: Not started
+
+## Phase Overview
+
+| Phase | Description | Status |
+|-------|-------------|--------|
+| 1 | Foundation & Ethernet (buffer, concepts, TAP, ethernet, event loop, PCAP) | Not started |
+| 2 | ARP + IPv4 | Blocked on Phase 1 |
+| 3 | ICMP (ping — first proof of life) | Blocked on Phase 2 |
+| 4 | UDP (foundation for QUIC) | Blocked on Phase 3 |
+| 5 | TCP Core (state machine + Reno CC) | Blocked on Phase 4 |
+| 6 | Socket API + Demo Apps (coroutines, echo, chat) | Blocked on Phase 5 |
+| 7 | IPv6 Dual-Stack | Blocked on Phase 6 |
+| 8 | QUIC-Lite Transport (the differentiator) | Blocked on Phase 4+5 |
+| 9 | Benchmarking & Analysis (Reno vs CUBIC vs BBRv3) | Blocked on Phase 8 |
+| 10 | Advanced Features (HTTP, dashboard, fuzzing, DNS) | Ongoing |
+
+## Update Instructions
+
+When a phase component is completed, update this file's status table.
+When starting a new phase, change "Current Phase" at the top.

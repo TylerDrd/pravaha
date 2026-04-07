@@ -1,0 +1,51 @@
+---
+description: C++20/23 coding standards for Pravaha
+globs: "**/*.{h,hpp,cpp,cc}"
+alwaysApply: false
+---
+
+# C++ Standards for Pravaha
+
+## Language Standard
+
+Target `-std=c++23` (fall back to C++20 with polyfills where needed).
+
+## Required Idioms
+
+- **Buffers**: Use `std::span<uint8_t>` or `std::span<const uint8_t>` for buffer views. Never raw `uint8_t*` + `size_t` pairs.
+- **Error handling**: Return `std::expected<T, pravaha::Error>`. No exceptions. No error codes.
+- **Byte order**: Use `std::bit_cast` and constexpr helpers in `endian.h`. Never `reinterpret_cast` for network byte conversions.
+- **Logging**: Use `std::format`-based logging via `log.h`. No `printf` or `iostream` for diagnostics.
+- **Thread safety**: `std::jthread` + `std::stop_token` for background threads. No raw `pthread` or detached threads.
+- **Constants**: `constexpr` or `consteval` for protocol constants and header offsets.
+- **Structs**: Use designated initializers for header/packet construction.
+- **Attributes**: `[[nodiscard]]` on all functions returning values. `[[likely]]`/`[[unlikely]]` on hot paths.
+
+## Protocol Layer Concepts
+
+Every protocol layer must satisfy these concepts defined in `concepts.h`:
+
+```cpp
+template<typename T>
+concept Parseable = requires(std::span<const uint8_t> data) {
+    { T::parse(data) } -> std::same_as<std::expected<T, Error>>;
+};
+
+template<typename T>
+concept Serializable = requires(T t, std::span<uint8_t> buf) {
+    { t.serialize(buf) } -> std::same_as<std::expected<size_t, Error>>;
+};
+```
+
+## Naming Conventions
+
+- Types/classes: `PascalCase` (e.g., `TcpConnection`, `ArpTable`)
+- Functions/methods: `snake_case` (e.g., `parse_header`, `send_packet`)
+- Constants: `k` prefix + PascalCase (e.g., `kMaxSegmentSize`, `kDefaultTtl`)
+- Namespaces: `pravaha`, `pravaha::net`, `pravaha::transport`, `pravaha::cc`
+- Files: `snake_case.h` / `snake_case.cpp`
+
+## Testing
+
+Google Test. Each protocol layer gets its own test file: `test_<layer>.cpp`.
+Test packet parsing with known-good byte sequences from Wireshark captures.
