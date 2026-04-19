@@ -63,8 +63,12 @@ Agreed. We won't bolt these on later — they're part of the architecture:
 - **Zero-copy buffers** from Phase 1
 - **`std::expected` error handling** everywhere
 - **Concepts for protocol traits** from Phase 1
-- **kqueue event loop** (macOS) from Phase 1
+- **Dual-backend event loop** (kqueue on macOS, io_uring on Linux/Docker) from Phase 1
 - **PCAP logging** from Phase 2
+- **ECN support** in IPv4 layer from Phase 2 — required for correct BBRv3 behaviour
+- **SYN cookies** in TCP from Phase 5 — adversarial correctness, not an afterthought
+- **PMTUD** in UDP and TCP from Phase 4/5 — silent failure prevention
+- **Nagle + Delayed ACK** interaction handled explicitly, with `TCP_NODELAY` toggle
 
 ---
 
@@ -187,23 +191,32 @@ pravaha/
 │   │   │   ├── arp.h             # ARP table + request/reply
 │   │   │   ├── ipv4.h            # IPv4 parsing/construction
 │   │   │   ├── ipv6.h            # IPv6 (Phase 7)
-│   │   │   └── icmp.h            # ICMP echo
+│   │   │   ├── icmp.h            # ICMP echo
+│   │   │   └── ecn.h             # ECN bit handling (Phase 2) — required for BBRv3
 │   │   ├── transport/
-│   │   │   ├── tcp.h             # TCP state machine
-│   │   │   ├── udp.h             # UDP datagrams
+│   │   │   ├── tcp/
+│   │   │   │   ├── tcp.h         # TCP state machine
+│   │   │   │   ├── syn_cookies.h # SYN flood DoS protection (RFC 4987)
+│   │   │   │   ├── nagle.h       # Nagle algorithm + delayed ACK interaction
+│   │   │   │   └── pmtud.h       # Path MTU Discovery (RFC 1191)
+│   │   │   ├── udp.h             # UDP datagrams + PMTUD (Phase 4)
 │   │   │   └── quic/             # QUIC-lite (Phase 8)
 │   │   │       ├── connection.h
 │   │   │       ├── stream.h
-│   │   │       └── frame.h
+│   │   │       ├── frame.h
+│   │   │       ├── path.h        # Per-path state (RTT, bandwidth, loss)
+│   │   │       └── multipath.h   # MPQUIC packet scheduler (novel)
 │   │   ├── cc/                   # Congestion Control (pluggable)
-│   │   │   ├── cc_interface.h    # Abstract CC concept
+│   │   │   ├── cc_interface.h    # Abstract CC concept (takes ECN CE marks)
 │   │   │   ├── reno.h
 │   │   │   ├── cubic.h
 │   │   │   └── bbr.h             # BBRv3
 │   │   ├── socket/
-│   │   │   └── socket.h          # Coroutine-based socket API
+│   │   │   └── socket.h          # Coroutine-based socket API (TCP_NODELAY toggle)
 │   │   ├── event/
-│   │   │   └── loop.h            # kqueue event loop
+│   │   │   ├── loop.h            # Abstract event loop interface
+│   │   │   ├── kqueue_loop.h     # macOS backend
+│   │   │   └── uring_loop.h      # Linux backend (io_uring, used in Docker)
 │   │   └── diag/
 │   │       ├── pcap.h            # PCAP file writer
 │   │       └── stats.h           # Live protocol statistics
@@ -218,14 +231,20 @@ pravaha/
 ├── tests/
 │   ├── test_checksum.cpp
 │   ├── test_tcp_state.cpp
+│   ├── test_syn_cookies.cpp
+│   ├── test_nagle.cpp
+│   ├── test_pmtud.cpp
 │   ├── test_arp.cpp
 │   ├── test_ip.cpp
+│   ├── test_ecn.cpp
 │   ├── test_ethernet.cpp
 │   ├── test_cc_reno.cpp
 │   ├── test_cc_bbr.cpp
-│   └── test_quic_stream.cpp
+│   ├── test_quic_stream.cpp
+│   └── test_quic_multipath.cpp
 └── scripts/
     ├── setup_tap.sh
+    ├── netem_setup.sh            # tc netem network emulation for benchmarks
     └── benchmark.sh              # Automated benchmark runner
 ```
 
@@ -241,18 +260,27 @@ Core infrastructure + TAP + Ethernet frame layer.
 - `tap.h/.cpp` — TAP device open/read/write
 - `ethernet.h/.cpp` — Parse/construct Ethernet II frames
 - `checksum.h/.cpp` — RFC 1071 internet checksum (constexpr where possible)
-- `loop.h/.cpp` — kqueue-based event loop
+- `event/loop.h` — Abstract event loop interface
+- `event/kqueue_loop.cpp` — macOS backend (kqueue)
+- `event/uring_loop.cpp` — Linux backend (io_uring, used in Docker container)
 - `log.h/.cpp` — `std::format`-based structured logging
 - `pcap.h/.cpp` — PCAP file writer (Wireshark-compatible from day 1)
 
+> **io_uring note**: The Docker container you already planned for TAP testing runs Linux, so the io_uring path is exercised automatically during normal development. Two backends behind one abstract `EventLoop` interface makes the project genuinely cross-platform and reflects how production userspace stacks (DPDK alternatives, Cloudflare internals) are structured.
+
 ### Phase 2 — ARP + IPv4 (Week 2)
 Address resolution and IP packet handling.
+- ARP table, request/reply
+- IPv4 parsing, construction, fragmentation
+- **ECN (Explicit Congestion Notification) — RFC 3168**: Set ECT bits in outgoing IP headers; expose CE (Congestion Experienced) marks to the CC layer. This is a 2-day addition that makes the BBRv3 implementation complete — BBRv3 is designed to react to CE marks as congestion signals *before* packet loss occurs. Without ECN, comparing BBRv3 to Reno is scientifically weaker because you're removing one of BBR's core feedback mechanisms.
 
 ### Phase 3 — ICMP (Week 2-3)
 **Milestone**: Your stack responds to `ping`. First proof of life.
 
 ### Phase 4 — UDP (Week 3)
 Connectionless transport. Foundation for QUIC later.
+- UDP datagram parsing and construction
+- **PMTUD (Path MTU Discovery) — RFC 1191**: Implement for UDP so that QUIC-Lite inherits it. Send with DF (Don't Fragment) bit set, handle ICMP "fragmentation needed" responses to discover path MTU. PMTUD failures are a real cause of QUIC deployment problems in the wild — having it from the UDP phase means your QUIC-Lite benchmarks are valid across diverse network configurations.
 
 ### Phase 5 — TCP Core (Weeks 3-5)
 Full TCP state machine with Reno congestion control.
@@ -261,6 +289,9 @@ Full TCP state machine with Reno congestion control.
 - Flow control (rwnd, zero-window probing)
 - **Congestion control as a pluggable interface from the start** (`cc_interface.h`)
 - Reno implemented as the first CC algorithm
+- **PMTUD for TCP**: Respect the path MTU discovered in Phase 4; dynamically adjust MSS
+- **SYN Cookies — RFC 4987**: DoS protection against SYN flood attacks. Every production TCP stack requires this. Absence signals the stack hasn't been designed with adversarial conditions in mind. The implementation is not complex but the signal it sends is high.
+- **Nagle's Algorithm + Delayed ACKs**: Implement both, and explicitly handle their infamous interaction (Nagle + delayed ACK = latency bug). Add a `TCP_NODELAY` toggle to the socket API so applications can opt out of Nagle (as latency-sensitive apps like SSH and HTTP/2 do). Any serious TCP code review will ask about this.
 
 ### Phase 6 — Socket API + Demo Apps (Week 5-6)
 Coroutine-based socket API. Echo server, chat app.
@@ -278,12 +309,24 @@ Build a minimal QUIC-inspired transport on top of your UDP layer.
 - Stream multiplexing (multiple independent streams per connection)
 - Loss detection and recovery
 - Pluggable CC: add CUBIC and BBRv3 alongside Reno
+- ECN integration: read CE marks from IP layer and feed them into the CC interface
+- **Multipath transport (MPQUIC-inspired) ⭐ Novel**: QUIC connection IDs are not tied to IP addresses — this is exactly the property that makes multipath clean. Add:
+  - Multiple UDP sockets bound to different interfaces
+  - Per-path state: RTT, bandwidth estimate, loss rate (`path.h`)
+  - Packet scheduler that routes streams across paths (`multipath.h`)
+  - Failover when a path goes down
+  
+  > **Why this is genuinely novel**: Multipath QUIC (MPQUIC) is an active IETF working group. Clean, educational C++ implementations don't exist. This is the kind of addition that gets GitHub stars and is relevant to ongoing IETF standardization work. MPTCP achieves the same goal for TCP but is far more complex because TCP connections are tied to (src IP, dst IP, src port, dst port) tuples — QUIC's connection ID abstraction makes multipath elegant instead of retrofitted.
 
 ### Phase 9 — Benchmarking & Analysis (Week 9-10)
 - Benchmark harness comparing Reno vs CUBIC vs BBRv3
-- Controlled network conditions (packet loss, latency, bandwidth limits)
-- Generate throughput/latency/fairness graphs
-- Write analysis of results
+- **Reproducible network emulation via `tc netem`** (Linux, in Docker):
+  ```bash
+  tc qdisc add dev eth0 root netem loss 1% delay 20ms
+  ```
+  Parameterised by `scripts/netem_setup.sh`. Without this, benchmark graphs are not scientifically valid — you need deterministic, reproducible network conditions to make Reno vs BBRv3 comparisons meaningful. Vary: packet loss %, RTT, bandwidth cap, burst loss patterns.
+- Generate throughput/latency/fairness graphs across all three CC algorithms
+- Write analysis of results — include ECN's impact on BBRv3 vs loss-only signalling
 
 ### Phase 10 — Advanced Features (Ongoing)
 - HTTP/1.1 server over your TCP stack
@@ -308,7 +351,12 @@ cd build && ctest --output-on-failure
 3. **Echo server**: `nc <stack_ip> <port>` → verify echo
 4. **Chat demo**: Multi-client message broadcast
 5. **Retransmission**: Artificial packet drop → verify recovery
-6. **CC benchmark**: Reno vs BBRv3 under controlled loss → graphs
+6. **SYN flood**: Send malformed SYN storm → verify SYN cookie protection, no state exhaustion
+7. **Nagle interaction**: Verify `TCP_NODELAY` eliminates the Nagle + delayed ACK latency bug
+8. **PMTUD**: Set MTU mismatch in `netem`, verify MSS negotiation adjusts
+9. **ECN**: Enable ECN in `netem`, verify CE marks reach CC layer and affect cwnd
+10. **CC benchmark**: Reno vs CUBIC vs BBRv3 under controlled loss via `netem` → graphs
+11. **Multipath**: Bind two interfaces, kill one mid-transfer → verify failover
 
 ### Manual Verification
 - Wireshark inspection of every protocol layer
